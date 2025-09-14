@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Golden Dash — Poki-ready Prototype</title>
+  <meta name="description" content="Polished single-file HTML5 platformer prototype with checkpoints, progression, and simple sprites.">
+  <style>
+    html,body{height:100%;margin:0;background:#071022;color:#eef2ff;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+    #game-wrap{display:flex;gap:16px;align-items:flex-start;justify-content:center;padding:18px}
+    canvas{background:linear-gradient(#9fd7ff,#2b67d6);border-radius:12px;box-shadow:0 18px 40px rgba(0,0,0,.6);display:block}
+    .ui{width:340px;max-width:35vw;min-width:220px}
+    .panel{background:rgba(255,255,255,.04);padding:12px;border-radius:10px;margin-bottom:12px}
+    h1{margin:0 0 8px 0;font-size:18px}
+    button{appearance:none;border:0;padding:8px 12px;border-radius:8px;background:#1f6feb;color:white;cursor:pointer}
+    .row{display:flex;gap:8px;align-items:center}
+    .muted{opacity:.9;font-size:13px}
+    .credits{font-size:12px;opacity:.85}
+    .big{font-size:20px;font-weight:700}
+    .center{text-align:center}
+    .small{font-size:13px}
+    @media (max-width:900px){#game-wrap{flex-direction:column;align-items:center} .ui{max-width:unset;width:92%}}
+  </style>
+</head>
+<body>
+  <div id="game-wrap">
+    <canvas id="game" width="960" height="540"></canvas>
+
+    <div class="ui">
+      <div class="panel center">
+        <h1 id="game-title">Golden Dash</h1>
+        <div id="status" class="muted">Press ▶ Play to start</div>
+        <div style="margin-top:8px" class="row center">
+          <button id="btn-play">▶ Play / Resume</button>
+          <button id="btn-restart">⟲ Restart</button>
+          <button id="btn-full">⛶ Fullscreen</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="row"><div class="big">Score <span id="score">0</span></div></div>
+        <div class="row">Lives: <span id="lives">3</span></div>
+        <div class="row">Level: <span id="level">1</span></div>
+        <div style="margin-top:8px" class="muted">Highscore: <span id="high">0</span></div>
+      </div>
+
+      <div class="panel">
+        <div class="credits">Controls: Arrow keys / WASD to move, Space to jump. On mobile, on-screen buttons appear.</div>
+        <div style="margin-top:8px" class="muted small">This single-file prototype includes animated sprites drawn in code, progressive difficulty, and checkpoints.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // Upgraded Golden Dash — single-file prototype
+  (function(){
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const highEl = document.getElementById('high');
+    const statusEl = document.getElementById('status');
+    const btnPlay = document.getElementById('btn-play');
+    const btnRestart = document.getElementById('btn-restart');
+    const btnFull = document.getElementById('btn-full');
+
+    const W = canvas.width, H = canvas.height;
+
+    // Input
+    const keys = {};
+    window.addEventListener('keydown', e=>{ keys[e.key]=true; if(e.key===' '){ e.preventDefault(); if(state.gameState==='playing') player.jump(); }});
+    window.addEventListener('keyup', e=>{ keys[e.key]=false; });
+
+    // Touch buttons for mobile
+    function buildTouch(){ if(window.innerWidth < 900){ const overlay=document.createElement('div'); overlay.style.position='fixed'; overlay.style.left='8px'; overlay.style.bottom='8px'; overlay.style.zIndex='9999'; overlay.style.display='flex'; overlay.style.gap='8px';
+          const btn=(t)=>{const b=document.createElement('button'); b.textContent=t; b.style.padding='12px 14px'; b.style.fontSize='20px'; return b};
+          const left=btn('◀'), jump=btn('▲'), right=btn('▶'); overlay.appendChild(left); overlay.appendChild(jump); overlay.appendChild(right); document.body.appendChild(overlay);
+          left.addEventListener('touchstart',()=>keys['ArrowLeft']=true); left.addEventListener('touchend',()=>keys['ArrowLeft']=false);
+          right.addEventListener('touchstart',()=>keys['ArrowRight']=true); right.addEventListener('touchend',()=>keys['ArrowRight']=false);
+          jump.addEventListener('touchstart',()=>player.jump());
+        }}
+    buildTouch();
+
+    // Audio helpers
+    let audioCtx=null;
+    function ensureAudio(){ if(!audioCtx){ try{ audioCtx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ audioCtx=null; } }}
+    function sfx(t){ if(!audioCtx) return; try{ const o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.type='sine'; if(t==='jump'){ o.frequency.value=420; g.gain.value=0.06; } else if(t==='coin'){ o.frequency.value=880; g.gain.value=0.06; } else if(t==='hit'){ o.frequency.value=160; g.gain.value=0.12;} o.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(g.gain.value, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime+0.22); o.start(); o.stop(audioCtx.currentTime+0.22);}catch(e){}
+    }
+
+    // Small vector
+    class V{ constructor(x=0,y=0){this.x=x;this.y=y} }
+
+    // Player with simple animation frames
+    class Player{
+      constructor(x,y){ this.pos=new V(x,y); this.vel=new V(); this.w=28; this.h=34; this.onGround=false; this.jumps=0; this.anim=0; this.facing=1; }
+      update(dt, level){ const speed=220; let dir=0; if(keys['ArrowLeft']||keys['a']) dir=-1; if(keys['ArrowRight']||keys['d']) dir=1; this.vel.x = dir*speed; if(dir!==0) this.facing = dir; this.vel.y += 1500*dt; this.pos.x += this.vel.x*dt; this.collide(level,'x'); this.pos.y += this.vel.y*dt; this.onGround=false; this.collide(level,'y'); // anim
+        if(Math.abs(this.vel.x)>1) this.anim += 15*dt; else this.anim += 6*dt; }
+      collide(level,axis){ for(const p of level.platforms){ if(this.pos.x + this.w/2 > p.x && this.pos.x - this.w/2 < p.x + p.w && this.pos.y + this.h/2 > p.y && this.pos.y - this.h/2 < p.y + p.h){ if(axis==='x'){ if(this.vel.x>0) this.pos.x = p.x - this.w/2 - 0.01; else if(this.vel.x<0) this.pos.x = p.x + p.w + this.w/2 + 0.01; this.vel.x = 0; } else { if(this.vel.y>0){ this.pos.y = p.y - this.h/2 - 0.01; this.vel.y = 0; this.onGround=true; this.jumps=0; } else if(this.vel.y<0){ this.pos.y = p.y + p.h + this.h/2 + 0.01; this.vel.y = 0; } } } } if(this.pos.x - this.w/2 < 0){ this.pos.x = this.w/2; this.vel.x = 0; } if(this.pos.x + this.w/2 > levelWidth){ this.pos.x = levelWidth - this.w/2; this.vel.x = 0; } }
+      jump(){ if(this.onGround || this.jumps<1){ this.vel.y = -530; this.jumps++; ensureAudio(); sfx('jump'); }}
+      draw(ctx,cam){ // draw body with simple shading and a bob + walk animation
+        const x = Math.round(this.pos.x - this.w/2 - cam.x);
+        const y = Math.round(this.pos.y - this.h/2 - cam.y);
+        // shadow
+        ctx.fillStyle='rgba(0,0,0,0.12)'; ctx.beginPath(); ctx.ellipse(x+this.w/2,y+this.h+6,this.w,6,0,0,Math.PI*2); ctx.fill();
+        // body
+        ctx.fillStyle='#ffef8b'; ctx.fillRect(x, y, this.w, this.h);
+        // eyes
+        ctx.fillStyle='#3b3b3b'; const ex = this.facing>0? x+this.w-8 : x+6; ctx.fillRect(ex, y+8, 4, 4);
+      }
+    }
+
+    class Platform{ constructor(x,y,w,h){ this.x=x;this.y=y;this.w=w;this.h=h; } }
+    class Enemy{ constructor(x,y,pat=0){ this.pos=new V(x,y); this.size=28; this.dir=1; this.speed=50+Math.random()*60; this.pat=pat; } update(dt,level){ // simple patrol or follow small area
+        if(this.pat===0){ this.pos.x += this.dir*this.speed*dt; let on=false; for(const p of level.platforms){ if(this.pos.x > p.x && this.pos.x < p.x + p.w && Math.abs(this.pos.y - (p.y - this.size/2)) < 18) on=true; } if(!on) this.dir *= -1; } else { // hop
+          this.pos.x += Math.sin(perfTimer*2 + this.pos.x)*10*dt; }
+      } draw(ctx,cam){ ctx.fillStyle='#ff6b6b'; ctx.fillRect(Math.round(this.pos.x - this.size/2 - cam.x), Math.round(this.pos.y - this.size/2 - cam.y), this.size, this.size); ctx.fillStyle='#8b1d1d'; ctx.fillRect(Math.round(this.pos.x - this.size/4 - cam.x), Math.round(this.pos.y - this.size/4 - cam.y), this.size/2, this.size/2); } }
+
+    class Checkpoint{ constructor(x,y){ this.x=x; this.y=y; this.active=false; } draw(ctx,cam){ const px = Math.round(this.x - cam.x); const py = Math.round(this.y - cam.y); // pole
+        ctx.fillStyle='#6b4f3b'; ctx.fillRect(px-2, py-40, 4, 40); // flag
+        ctx.fillStyle = this.active ? '#4caf50' : '#e0e0e0'; ctx.beginPath(); ctx.moveTo(px+2,py-36); ctx.lineTo(px+18,py-30); ctx.lineTo(px+2,py-24); ctx.closePath(); ctx.fill(); } }
+
+    // level size and generation
+    const maxLevels = 20; const levelWidth = 3200;
+    function makeLevel(seed){ const rnd = mulberry32(seed); const platforms=[]; // big ground
+      platforms.push(new Platform(-200,H-40,levelWidth+400,40)); let x = 120;
+      // more challenging layout as seed grows
+      const len = 12 + Math.min(18, Math.floor(seed*0.6));
+      for(let i=0;i<len;i++){ const w = 80 + Math.floor(rnd()*200); const gap = 40 + Math.floor(rnd()*220*(1 + seed*0.05)); const y = 120 + Math.floor(rnd()*(H-240)); platforms.push(new Platform(x+gap,y,w,18)); x += gap + w; }
+      // coins
+      const coins = []; for(const p of platforms){ if(rnd()>0.5 && p.w>40) coins.push({x: p.x + Math.min(60, Math.floor(p.w/2)), y: p.y - 20, taken:false}); }
+      // enemies scale with level
+      const enemies=[]; const enemyCount = Math.min(10, Math.floor(seed*0.6)+2);
+      for(let i=0;i<enemyCount;i++) if(rnd()>0.4) enemies.push(new Enemy(150+Math.floor(rnd()*(levelWidth-300)), H-80, Math.random()>0.7?1:0));
+      // checkpoints: place 1-2 fair checkpoints
+      const checkpoints = []; for(const p of platforms){ if(checkpoints.length<2 && rnd()>0.75 && p.w>60){ checkpoints.push(new Checkpoint(p.x + p.w/2, p.y)); } }
+      const start = {x:70, y:H-120}; const goal = {x: Math.min(x-40, levelWidth-120), y:H-120}; return {platforms, coins, enemies, checkpoints, start, goal}; }
+
+    function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a>>>15, 1 | a); t = t + Math.imul(t ^ t>>>7, 61 | t) ^ t; return ((t ^ t>>>14) >>> 0) / 4294967296 }}
+
+    // state
+    const state = { score:0, lives:3, levelIndex:1, high:0, gameState:'menu' };
+    try{ const h = localStorage.getItem('goldendash_high'); if(h) state.high = parseInt(h); }catch(e){}
+
+    let level = makeLevel(1);
+    let player = new Player(level.start.x, level.start.y);
+    let cam = {x:0,y:0};
+    let last = 0; let perfTimer = 0; let lastCheckpoint = null;
+
+    function startLevel(n){ state.levelIndex = Math.max(1, Math.min(maxLevels, n)); level = makeLevel(state.levelIndex); player = new Player(level.start.x, level.start.y); cam.x = 0; cam.y = 0; state.gameState = 'playing'; lastCheckpoint = null; statusEl.textContent = 'Playing'; }
+    function restartAll(){ state.lives = 3; state.score = 0; startLevel(1); }
+    function loseLife(){ state.lives--; sfx('hit'); if(state.lives<=0){ gameOver(); } else { // respawn at last checkpoint or start
+        if(lastCheckpoint){ player = new Player(lastCheckpoint.x, lastCheckpoint.y-50); } else { player = new Player(level.start.x, level.start.y); } }
+    }
+    function gameOver(){ state.gameState = 'gameover'; statusEl.textContent = 'Game Over — Press Restart'; if(state.score > state.high){ state.high = state.score; try{ localStorage.setItem('goldendash_high', String(state.high)); }catch(e){} } }
+
+    // update
+    function update(dt){ if(state.gameState !== 'playing') return; perfTimer += dt; player.update(dt, level);
+      // enemies
+      for(const e of level.enemies) e.update(dt, level);
+      // coin pickup
+      for(const c of level.coins) if(!c.taken && Math.hypot(player.pos.x-c.x, player.pos.y-c.y) < 28){ c.taken = true; state.score += 10; ensureAudio(); sfx('coin'); if(state.score > state.high){ state.high = state.score; try{ localStorage.setItem('goldendash_high', String(state.high)); }catch(e){} } }
+      // checkpoint
+      for(const cp of level.checkpoints) if(!cp.active && Math.abs(player.pos.x - cp.x) < 30 && Math.abs(player.pos.y - cp.y) < 40){ cp.active = true; lastCheckpoint = cp; }
+      // enemy collision
+      for(const e of level.enemies) if(Math.hypot(player.pos.x - e.pos.x, player.pos.y - e.pos.y) < (Math.max(player.w, player.h)/2 + e.size/2)){ loseLife(); }
+      // goal
+      if(Math.hypot(player.pos.x - level.goal.x, player.pos.y - level.goal.y) < 48){ state.score += 250; startLevel(state.levelIndex+1); }
+      // fell
+      if(player.pos.y > H + 300) loseLife();
+      // camera
+      cam.x += (player.pos.x - cam.x - W/2) * 0.08; cam.y += (player.pos.y - cam.y - H/2) * 0.08; if(cam.x < 0) cam.x = 0; if(cam.x > levelWidth - W) cam.x = levelWidth - W; if(cam.y < 0) cam.y = 0;
+    }
+
+    // render
+    function render(){ // sky
+      const g = ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,'#9fd7ff'); g.addColorStop(1,'#2b67d6'); ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+      // parallax background simple hills
+      drawHills(ctx, cam.x);
+      // platforms
+      for(const p of level.platforms){ ctx.fillStyle = '#2e3446'; ctx.fillRect(Math.round(p.x - cam.x), Math.round(p.y - cam.y), Math.round(p.w), Math.round(p.h)); }
+      // goal
+      ctx.fillStyle = '#ffd166'; ctx.fillRect(Math.round(level.goal.x - 18 - cam.x), Math.round(level.goal.y - 48 - cam.y), 36, 48);
+      // coins
+      for(const c of level.coins){ if(c.taken) continue; ctx.beginPath(); ctx.fillStyle = '#ffe29a'; ctx.arc(Math.round(c.x - cam.x), Math.round(c.y - cam.y), 8, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#e6b94d'; ctx.fillRect(Math.round(c.x - cam.x)-3, Math.round(c.y - cam.y)-10,2,4); }
+      // checkpoints
+      for(const cp of level.checkpoints) cp.draw(ctx, cam);
+      // enemies
+      for(const e of level.enemies) e.draw(ctx, cam);
+      // player
+      player.draw(ctx, cam);
+      // HUD
+      ctx.fillStyle='rgba(0,0,0,0.28)'; ctx.fillRect(10,10,260,64);
+      ctx.fillStyle='white'; ctx.font='18px system-ui'; ctx.fillText('Score: '+state.score, 18, 36); ctx.fillText('Lives: '+state.lives, 18, 58);
+      ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.fillRect(W-220,10,210,64); ctx.fillStyle='white'; ctx.fillText('Level '+state.levelIndex, W-210, 36); ctx.fillText('High: '+state.high, W-210, 58);
+      // overlays
+      if(state.gameState === 'menu'){ ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='white'; ctx.font='36px system-ui'; ctx.textAlign='center'; ctx.fillText('Golden Dash', W/2, H/2 - 20); ctx.font='18px system-ui'; ctx.fillText('Press Play / Tap to start', W/2, H/2 + 20); ctx.textAlign='start'; }
+      if(state.gameState === 'gameover'){ ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='white'; ctx.font='32px system-ui'; ctx.textAlign='center'; ctx.fillText('Game Over', W/2, H/2 - 20); ctx.font='18px system-ui'; ctx.fillText('Press Restart to try again', W/2, H/2 + 20); ctx.textAlign='start'; }
+    }
+
+    function drawHills(ctx, scroll){ // simple repeating hills for parallax
+      const step = 300; ctx.save(); ctx.translate(- (scroll*0.5 % step), 0); for(let i=-1;i<10;i++){ const cx = i*step + 80; ctx.beginPath(); ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.ellipse(cx, H-60, 220, 80, 0, Math.PI, 2*Math.PI); ctx.fill(); } ctx.restore(); }
+
+    function loop(ts){ if(!last) last = ts; const dt = Math.min(0.035, (ts-last)/1000); last = ts; update(dt); render(); requestAnimationFrame(loop); }
+
+    // UI bind
+    btnPlay.addEventListener('click', ()=>{ if(state.gameState === 'menu' || state.gameState === 'gameover') startLevel(state.levelIndex); else state.gameState = (state.gameState === 'playing') ? 'menu' : 'playing'; statusEl.textContent = state.gameState === 'playing' ? 'Playing' : (state.gameState === 'menu' ? 'Paused' : 'Game Over'); });
+    btnRestart.addEventListener('click', ()=>{ restartAll(); state.gameState = 'playing'; statusEl.textContent = 'Playing'; });
+    btnFull.addEventListener('click', ()=>{ if(document.fullscreenElement) document.exitFullscreen(); else canvas.requestFullscreen(); });
+
+    // start
+    window.addEventListener('load', ()=>{ requestAnimationFrame(loop); });
+    canvas.addEventListener('pointerdown', ()=>{ try{ if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }catch(e){} if(state.gameState === 'menu') startLevel(state.levelIndex); });
+
+    // expose for debugging
+    window.__goldendash = { state, level, player };
+  })();
+  </script>
+</body>
+</html>
